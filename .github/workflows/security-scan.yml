@@ -331,13 +331,15 @@ jobs:
           promisor=$(git config --get remote.origin.promisor || true)
           pfilter=$(git config --get remote.origin.partialclonefilter || true)
           shallow=$(git rev-parse --is-shallow-repository)
+          # gitleaks runs `git log -p` and does not diff merge commits, so its
+          # "N commits scanned" excludes merges. Count the same set here.
           if [ "$MODE" = full ]; then
-            expected=$(git rev-list --count HEAD)
-            expected_all=$(git rev-list --all --count)
-            echo "rev-list --count HEAD=$expected  --all=$expected_all  shallow=$shallow  promisor=${promisor:-none}  filter=${pfilter:-none}"
+            expected=$(git rev-list --no-merges --count HEAD)
+            expected_all=$(git rev-list --all --no-merges --count)
+            echo "rev-list --no-merges --count HEAD=$expected  --all=$expected_all  shallow=$shallow  promisor=${promisor:-none}  filter=${pfilter:-none}"
           else
-            expected=$(git rev-list --count HEAD --since="$DAYS.days")
-            echo "rev-list --count HEAD --since=${DAYS}.days=$expected  shallow=$shallow  promisor=${promisor:-none}  filter=${pfilter:-none}"
+            expected=$(git rev-list --no-merges --count HEAD --since="$DAYS.days")
+            echo "rev-list --no-merges --count HEAD --since=${DAYS}.days=$expected  shallow=$shallow  promisor=${promisor:-none}  filter=${pfilter:-none}"
           fi
           if [ -n "$promisor" ] || [ -n "$pfilter" ]; then
             echo "::error::secrets workspace is still a partial clone (promisor=${promisor:-} filter=${pfilter:-}). Refusing to report a clean scan."
@@ -393,10 +395,14 @@ jobs:
         run: |
           set -uo pipefail
           WINDOW="--since=$DAYS.days"; [ "$MODE" = full ] && WINDOW="HEAD"
+          # Like-for-like with gitleaks: it does not scan merge commits (no -m /
+          # --diff-merges), so merge commits must not inflate the expected count.
+          # Including them false-failed sfx #127 (3 scanned vs 5 expected) and the
+          # bloxwap.github.io nightly on 2026-12-06 (51 scanned vs 74 expected).
           if [ "$MODE" = full ]; then
-            EXPECTED=$(git rev-list --count HEAD)
+            EXPECTED=$(git rev-list --no-merges --count HEAD)
           else
-            EXPECTED=$(git rev-list --count HEAD --since="$DAYS.days")
+            EXPECTED=$(git rev-list --no-merges --count HEAD --since="$DAYS.days")
           fi
           LOG="$RUNNER_TEMP/gitleaks.out"
           set +e
@@ -417,7 +423,7 @@ jobs:
           fi
           # Fail if scanned is under 80% of expected (catches 1-vs-thousands and 0-vs-68).
           if [ "$EXPECTED" -gt 0 ] && [ "$SCANNED" -lt $(( EXPECTED * 8 / 10 )) ]; then
-            echo "::error::gitleaks scanned $SCANNED commits, but git rev-list reports $EXPECTED. History is incomplete; refusing to pass a clean scan."
+            echo "::error::gitleaks scanned $SCANNED commits, but git rev-list --no-merges reports $EXPECTED. History is incomplete; refusing to pass a clean scan."
             exit 1
           fi
           NEW=$(jq 'length' gitleaks.json 2>/dev/null || echo 0)
