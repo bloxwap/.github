@@ -116,6 +116,7 @@ jobs:
         with:
           # release: enough history for the gitleaks window. nightly: deps only need the tip.
           fetch-depth: ${{ inputs.profile == 'release' && inputs.secrets-scan && 500 || 1 }}
+          clean: false
           persist-credentials: false
 
       - name: Install scanners (tool cache, SHA256 verified every run)
@@ -450,6 +451,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+          clean: false
           persist-credentials: false
       - name: Install trivy (tool cache, SHA256 verified)
         shell: bash
@@ -503,6 +505,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+          clean: false
           persist-credentials: false
           sparse-checkout: .github
       - name: Install actionlint + zizmor (tool cache, SHA256 verified)
@@ -583,6 +586,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+          clean: false
           persist-credentials: false
       - name: Install uv (tool cache, SHA256 verified)
         id: sg-tools

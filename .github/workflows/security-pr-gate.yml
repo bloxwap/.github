@@ -32,6 +32,7 @@ jobs:
         with:
           ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0          # needed to diff against the base; the reused .git on self-hosted keeps this cheap
+          clean: false            # never wipe node_modules on persistent self-hosted runners
           persist-credentials: false
       - name: Find changed lockfiles
         id: diff
@@ -128,6 +129,7 @@ jobs:
         with:
           ref: ${{ env.HEAD_SHA }}
           fetch-depth: 0
+          clean: false
           persist-credentials: false
       - name: gitleaks on this PR/push's commits only (redacted)
         shell: bash

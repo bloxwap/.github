@@ -1,0 +1,124 @@
+name: Fast Workspace Setup
+description: >-
+  Fast checkout, selective workspace cleanup (preserves verified node_modules on
+  self-hosted Mac minis while wiping untracked files and build outputs),
+  persistent out-of-workspace TURBO_CACHE_DIR, and Node/Bun setup without
+  slow GHA cache round-trips on self-hosted runners.
+
+inputs:
+  ref:
+    description: Git ref to check out
+    required: false
+    default: ''
+  fetch-depth:
+    description: Git fetch depth (1 = shallow tip, 0 = full history)
+    required: false
+    default: '1'
+  filter:
+    description: Optional git clone filter (e.g. blob:none; omit on jobs sharing workspace with gitleaks)
+    required: false
+    default: ''
+  node-version:
+    description: Node.js version to configure (empty to skip)
+    required: false
+    default: '24'
+  bun-version:
+    description: Bun version to configure ('none' to skip)
+    required: false
+    default: '1.4.4'
+  preserve-paths:
+    description: Space-separated extra gitignored paths to preserve across runs
+    required: false
+    default: ''
+  install:
+    description: Run bun install --frozen-lockfile after setup
+    required: false
+    default: 'true'
+  install-args:
+    description: Arguments passed to bun install
+    required: false
+    default: '--frozen-lockfile'
+  working-directory:
+    description: Working directory for bun install
+    required: false
+    default: '.'
+
+runs:
+  using: composite
+  steps:
+    - name: Unset stale repository git hooks
+      shell: bash
+      run: git -C "$GITHUB_WORKSPACE" config --unset-all core.hooksPath || true
+
+    - name: Checkout repository (preserve node_modules)
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.ref }}
+        fetch-depth: ${{ inputs.fetch-depth }}
+        filter: ${{ inputs.filter }}
+        clean: false
+        persist-credentials: false
+
+    - name: Selective fast clean and persistent cache paths
+      shell: bash
+      env:
+        PRESERVE_PATHS: ${{ inputs.preserve-paths }}
+      run: |
+        set -euo pipefail
+        excludes=(-e node_modules -e '**/node_modules' -e '.bun')
+        for p in $PRESERVE_PATHS; do
+          excludes+=(-e "$p")
+        done
+        # Wipe all untracked source files and build outputs (.next, .open-next, dist, build)
+        # while keeping node_modules intact for sub-second frozen-lockfile verification.
+        git clean -ffdx "${excludes[@]}"
+        echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        repo_slug="${GITHUB_REPOSITORY##*/}"
+        turbo_dir="$HOME/.cache/bloxwap-turbo/$repo_slug"
+        mkdir -p "$turbo_dir"
+        echo "TURBO_CACHE_DIR=$turbo_dir" >> "$GITHUB_ENV"
+
+    - name: Setup Node.js
+      if: inputs.node-version != ''
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+
+    - name: Setup Bun (self-hosted, no remote cache)
+      if: inputs.bun-version != 'none' && inputs.bun-version != '' && runner.environment == 'self-hosted'
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+        no-cache: true
+
+    - name: Setup Bun (GitHub-hosted, cached)
+      if: inputs.bun-version != 'none' && inputs.bun-version != '' && runner.environment != 'self-hosted'
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Cache Bun packages on GitHub-hosted runners
+      if: inputs.install == 'true' && runner.environment == 'github-hosted'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/bun.lock', '**/bun.lockb') }}
+        restore-keys: |
+          bun-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Install frozen dependencies
+      if: inputs.install == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL_ARGS: ${{ inputs.install-args }}
+      run: |
+        set -euo pipefail
+        for attempt in 1 2 3; do
+          # shellcheck disable=SC2086
+          bun install $INSTALL_ARGS && exit 0
+          echo "::warning::bun install failed (attempt $attempt/3) — retrying in 3s"
+          sleep 3
+        done
+        exit 1
